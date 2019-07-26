@@ -1,6 +1,106 @@
-# API Reference
+# Breaking changes
 
-First draft to present the next-gen version of `node-config`.
+- Removed `config.util` methods
+- Removed `runtime.json` support
+- Removed `custom-environment-variables.*` support
+- Changed location of `asyncConfig` and `deferConfig`
+- `asyncConfig` now uses `config.whenReady` to resolve
+- `get()` and `has()` are available only on the config instance
+- Changed `Parser` API to a programmatic solution, as opposed to an external file
+- `getArgv()` slightly differs from its predecessor - in case of multiple matching arguments it returns the last (previous logic was to return the first occurrence)
+
+### Removed `config.util` methods
+
+We have many utilities which are exposed as part of our API and I claim that most of these shouldn't be exposed at all. This isn't the library's purpose, no one installs  `node-config` so that they can use `config.util.extendDeep`, and exposing them as part  of our API is forcing us to keep support for them or else we introduce a breaking change, which makes it a fragile API that is forced to carry legacy code.
+
+My proposal removes `config.util` completely.
+
+Internal utilities are placed at `config/lib/utils` with a disclaimer that we will not guarantee stability between versions. Users can decide to use them at their own  risk. Anything worthwhile should be placed on top of the `config` instance, while we keep `utils` strictly internal.
+
+### Removed `runtime.json` support
+
+Support was removed in an effort to dispose of deprecated code and inconsistent heuristics, and can be simply restored by calling `config.parseFile` manually.
+
+```js
+config.parseFile(process.env.NODE_CONFIG_DIR + '/runtime.json');
+```
+
+### Removed `custom-environment-variables.*` support
+
+Support was removed in an effort to dispose of inconsistent heuristics.
+
+The new architecture adds middleware support to the parser which can be used to apply templating. A template engine can be used to apply the same logic in a consistent manner, unlike `custom-environment-variables.*`, and replace it with a cross-extension ability to set values from environment variables and much more.
+
+### Changed location of `asyncConfig` and `deferConfig`
+
+Previously these methods were in separate files outside of the `/lib` directory to allow easy access from configuration files __without__ trigger the initialization of the `config` instance. With the new architecture this isn't necessary anymore and we can simply export these methods as part of out instance.
+
+Previous version:
+```js
+const { asyncConfig } = require('config/async');
+const { deferConfig } = require('config/defer');
+```
+
+New version:
+```js
+const { asyncConfig, deferConfig } = require('config');
+```
+
+### `asyncConfig` now uses `config.whenReady` to resolve
+
+Previous version:
+```js
+const config = require('config');
+const { resolveAsyncConfigs } = require('config/async');
+resolveAsyncConfigs(config)
+  .then(() => require('./main'));
+```
+
+New version:
+```js
+const config = require('config');
+config.whenReady.then(() => require('./main'));
+```
+
+### `get()` and `has()` are available only on the config instance
+
+Previous version:
+```js
+const config = require('config');
+const db = config.get('services.db');
+console.log(db.has('host'));  // true
+```
+
+New version:
+```js
+const config = require('config');
+const db = config.get('services.db');
+console.log(db.has('host'));  // Error: method has doesn't exist
+```
+
+### Changed `Parser` API to a programmatic solution
+
+Explained in the `Parser` API reference. 
+
+It changes quite a lot, but I figured since it's a very new feature users who already use it are early adopters and won't mind as much, since it's a much cleaner API with validators and middleware :)
+
+### `getArgv()` slightly differs from its predecessor
+
+In case of multiple matching arguments it returns the last (previous logic was to return the first occurrence). It actually seemed like a bug-fix to me, since that's what I would've expected to be the correct behavior. I also added support for boolean and space separated cli-args.
+
+```js
+// in case of `node index.js --NODE_ENV=dev --NODE_ENV=prod`
+console.log(utils.getArgv('NODE_ENV'));  // prod
+```
+
+```
+Supported syntax:
+    --VAR_NAME=value    value separated by an equality sign
+    --VAR_NAME value    value separated by spaces
+    --BOOL_VAR          boolean - no value automatically returns true
+```
+
+# API Reference
 
 ## Config
 
@@ -297,6 +397,14 @@ Would output:
 
 ## Parser
 
+I took some opinionated decisions that we can open a discussion about.
+
+I removed the `register` methods for TypeScript and CoffeeScript. I don't think that's an action we should take, interfering with the registration options of a transpiler. Users of TypeScript and CoffeeScript should be familiar with these concepts. We basically treat these extensions as regular JavaScript files, and we expect the users to register these before they call the `node-config`.
+
+I removed our support for multiple packages at the same parser. Since it's now very easy to override parsers I think we should only offer the most common and late anyone who wants another package simply switch the parser.
+
+I added a POC of a template engine as a default middleware (also a way to show off middleware). I'd like to discuss the idea further since this is only a POC version.
+
 ### Parser.parse(filename)
 
 Used internally by the mutation method `Config.parseFile(filename)`.
@@ -442,4 +550,58 @@ config.parser.set('rss', config.parser.lib.xmlParser);  // equals to
 config.parser.set('rss', function(filename) {
   return this.lib.xmlParser(filename);
 });
+```
+
+### Parser.lib.validators.gitCrypt(strict)
+
+```js
+lib.validators.gitCrypt = strict => function(filename, content) {
+  if (/^.GITCRYPT/.test(content)) {
+    if (strict) throw new Error(`Cannot read git-crypt file ${filename}`);
+    console.warn(`WARNING: skipping git-crypt file ${filename}`);
+    return false;
+  }
+  return true;
+};
+```
+
+### Parser.lib.middleware.configTemplate(commandHandlers)
+
+Okay, first the repeating disclaimer that this is just a POC.
+
+I'd created an extremely simple, case-insensitive DSL that allows piping of command and applying flag modifiers.
+
+It currently contains two commands and three options.
+
+- "File::" - Command used to read a file using `Parser.parse(filename)`. Returns an object
+  - "string" - Modifier used to read the file using `Parser.readFile(filename)` instead. Returns a string
+- "Env::" - Command used to set value of corresponding environment variable
+  - "json" - Modifier used to parse the value using `JSON.parse(str)`
+- "secret" - Modifier that can be used on any value to defines its property as non-enumerable. Replaces what used to be `config.util.makeHidden()`
+
+example.json5:
+```json5
+{
+  dbHost: 'localhost',
+  dbPass: 'ENV::DB_PASSWORD',
+  httpServer: 'ENV::HTTP_SERVER|json',
+  ssl: {
+    key: 'FILE::/credentials/ssl.key|string',
+    pem: 'FILE::/credentials/ssl.pem|string',
+  },
+  runtime: 'FILE::ENV::CUSTOM_RUNTIME_JSON_PATH',
+  secretKey: 'ENV::SPECIAL_SECRET_KEY|secret'
+}
+```
+
+example.yaml:
+```yaml
+dbHost: localhost
+dbPass: ENV::DB_PASSWORD
+httpServer: ENV::HTTP_SERVER|json
+ssl:
+  key: FILE::/credentials/ssl.key|string
+  pem: FILE::/credentials/ssl.pem|string
+runtime: FILE::ENV::CUSTOM_RUNTIME_JSON_PATH
+secretKey: ENV::SPECIAL_SECRET_KEY|secret
 ```
