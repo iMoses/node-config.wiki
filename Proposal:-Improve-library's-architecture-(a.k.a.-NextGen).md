@@ -536,8 +536,11 @@ Clears all default
 
 ```js
 const config = require('config');
-// remove support for yaml and yml files
-config.parser.unset('yaml').unset('yml');
+config.parser.reset();
+console.log(config.parser.validators);  // []
+console.log(config.parser.middleware);  // []
+console.log(config.parser.definition);  // []
+console.log(config.parser.resolution);  // []
 ```
 
 ### Parser.lib
