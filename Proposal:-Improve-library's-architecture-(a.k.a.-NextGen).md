@@ -270,6 +270,19 @@ const myConfig = require('config').create({
 });
 ```
 
+`options` will be passed down to `Config.loadFiles(options)` in case of an autoload or a manual execution of `Config.loadDefaults(legacy)`.
+
+- `configDir` - path of the configuration dir
+- `appInstance` - appInstance used to match files
+- `environment` - environment used to match files, defaults to "development"
+- `hostname` - hostname used to match files, defaults to `os.hostname()`
+
+Additional options are:
+
+- `strict` - passed down to `strictValidations`, replaces `NODE_CONFIG_STRICT_MODE`
+- `legacy` - passed down to `loadDefaults` as part of the autoload mechanism
+- `freeze` - if set to false the configuration object will never be locked
+
 ### Config.get(key)
 
 Same as in previous versions.
