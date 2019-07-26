@@ -1,0 +1,445 @@
+# API Reference
+
+First draft to present the next-gen version of `node-config`.
+
+## Config
+
+`Config` is an internal class that's used to create configuration instances, as it did in previous versions.
+
+Configuration instances are created by three means:
+1. `Config.create(options)`
+2. `Config.subModule(moduleName)`
+3. A default instance that is initiated and returned by `node-config`
+
+
+The default instance initialization options comes from env-vars and cli-args, using the same heuristics as previous versions.
+
+```js
+module.exports = new Config(null, getDefaultInstanceOptions());
+
+function getDefaultInstanceOptions() {
+  return clearUndefinedKeys({
+    configDir: utils.getOption('NODE_CONFIG_DIR', './config'),
+    environment: utils.getOption('NODE_CONFIG_ENV') || utils.getOption('NODE_ENV'),
+    hostname: utils.getOption('HOST') || utils.getOption('HOSTNAME'),
+    appInstance: utils.getOption('NODE_APP_INSTANCE'),
+    strict: Boolean(utils.getOption('NODE_CONFIG_STRICT_MODE')),
+    freeze: !utils.getOption('ALLOW_CONFIG_MUTATIONS'),
+    legacy: true,
+  });
+}
+```
+
+#### Common Usage
+
+Users who've been using the library according to the [Common Usage](https://github.com/lorenwest/node-config/wiki/Common-Usage) section recommendations won't be affected (in most cases) by these changes.
+
+```js
+// autoload defaults on first access
+const config = require('config');
+console.log(config.get('some.key'));  // value
+console.log(config.has('another.key'));  // boolean
+```
+
+You can also access the `config` property directly if you prefer it over the instance API.
+
+```js
+const { config } = require('config');
+console.log(config.some.key);  // value
+```
+
+
+#### Autoload and Mutation methods
+
+Configuration instances will automatically load with the default options provided to the constructor (see `Config.loadDefaults(legacy)`), unless a mutation methods has been used in which case the autoload mechanism is disabled.
+
+Mutation methods have access to modify the configuration object without accessing the external property. These are the only methods which are available to mutate the configuration object, and they are automatically locked once the configuration object is frozen.
+
+- `Config.loadFiles(options)`
+- `Config.parseFile(filename)`
+- `Config.extend(object, source)`
+
+That's important to keep in mind when using one of these methods. A common pitfall is to use a mutation method and forget about it canceling the autoload mechanism.
+
+```js
+// overrides default options
+// only the content of variables.yaml will be available
+const config = require('config')
+  .parseFile(__dirname + '/scripts/variables.yaml');
+```
+
+Which can be simply solved by executing the `Config.loadDefault(legacy)` manually.
+
+```js
+// loads defaults before parsing variables.yaml
+const config = require('config')
+  .loadDefaults(true)
+  .parseFile(__dirname + '/scripts/variables.yaml');
+```
+
+#### `asyncConfig` and `deferConfig`
+
+All library files were moved to `/lib`, and since they can now be loaded directly from the `config` instance without triggering the autoload sequence it acts as a simpler API.
+
+```js
+const { deferConfig, asyncConfig } = require('config');
+```
+
+### Config.config
+
+The is the jewel in the crown, the reason for this major change in the library's API. 
+
+In previous versions the configuration instance is initialized when the module is loaded and automatically reads options, loads files, run validations and freezes the configuration object, which caused many problems. Moving the configuration object to a separate property allows us to observe access and delay the autoload sequence until it is used.
+
+This property is lazily loaded so until accessed the following will not be activated.
+
+On first access this property triggers the resolve mechanism, composed of these steps:
+- Executes `loadDefaults(true)` only in case none of the mutation methods were used
+- Resolves all `deferConfig` values
+- Disable all mutation methods
+- Freeze `sources` and the configuration object
+
+Once resolved the frozen configuration object is set to this property's value.
+
+Note that `Config.get()` and `Config.has()` access this property, so it can trigger the resolve mechanism.
+
+```js
+const config = require('config');
+// only resolves once config.get is used
+// until then we can use mutation methods (loadFiles, parseFile, extend)
+console.log(config.get('services.db.host'));  // localhost
+```
+
+### Config.whenReady
+
+This property is lazily loaded so unless accessed the following will not take effect.
+
+On first access this property triggers the resolve mechanism for both `deferConfig` and `asyncConfig`. The property returns a promise which resolves after all `asyncConfig` were replaced with their final values.
+
+This is a replacement mechanism for `resolveAsyncConfigs(config)`.
+
+### Config.options
+
+A frozen copy of the options passed to the instance constructor, mainly for debugging purposes.
+
+### Config.parser
+
+Property that's used to access the `Parser` instance used by the instance.
+
+### Config.sources
+
+Returns an array of sources used to compose the configuration object. The array is composed of objects, each with a `source` string and a `data` object containing the source's content. 
+
+Note that when using sub-modules, any mutations caused by a sub-module will also contain the `moudle` property which hold the module name of the effecting sub-module. (see `Config.subModule`)
+
+This is a replacement mechanism for `config.util.getConfigSources()`.
+
+```js
+const config = require('config');
+config.parseFile('/absolute/path/to/file.js');
+config.loadFiles({configDir: __dirname + '/ultra-config'});
+config.extend(JSON.parse(process.env.MY_ENV_VAR), '$MY_ENV_VAR');
+config.extend({defaultProp: 'MyValue'});
+console.log(config.sources);
+
+```
+
+Would output:
+
+```json5
+[
+  {source: '/absolute/path/to/file.js', data: {/* ... */}},
+  {source: '/absolute/path/to/ultra-config/defaults.json', data: {/* ... */}},
+  {source: '/absolute/path/to/ultra-config/local.yml', data: {/* ... */}},
+  {source: '$MY_ENV_VAR', data: {/* ... */}},
+  {source: 'config.extend()', data: {defaultProp: 'MyValue'}},
+]
+```
+
+### Config.create(options)
+
+Create's a new configuration instance that's completely independent.
+
+Should be used by package owners who wish to use `node-config` without effecting dependent packages who may use the library themselves. This method is also useful for testing purposes.
+
+```js
+const myConfig = require('config').create({
+  configDir: __dirname + '/config',
+  appInstance: process.platform,
+  environment: 'package',
+});
+```
+
+### Config.get(key)
+
+Same as in previous versions.
+
+```js
+const config = require('config');
+console.log(config.get('services.db.host'));  // localhost
+```
+
+### Config.has(key)
+
+Same as in previous versions.
+
+```js
+const config = require('config');
+console.log(config.has('services.db.host'));  // true
+```
+
+### Config.loadFiles(options)
+
+Uses `Config.loadConfigFiles(options)` and passes matching files to `Config.parseFile(filename)`.
+
+Accepts an `options` object which is passed down to `loadConfigFiles`:
+- `configDir` - path of the configuration dir
+- `appInstance` - appInstance used to match files
+- `environment` - environment used to match files, defaults to "development"
+- `hostname` - hostname used to match files, defaults to `os.hostname()`
+
+```js
+const config = require('config')
+  .loadFiles({
+    configDir: __dirname + '/resources/configuration',
+    appInstance: process.platform,
+    environment: 'override',
+    hostname: 'node-config',
+  });
+```
+
+### Config.parseFile(filename)
+
+Extends the internal configuration object with the parsed content of `filename`.
+
+```js
+const config = require('config')
+  .parseFile(__dirname + '/runtime.json');
+```
+
+
+### Config.extend(object, source)
+
+Merges `object` into the internal configuration object and puts a new source into `Config.sources` with the given `source`. (`source` is optional and defaults to `config.extend()`)
+
+```js
+const config = require('config')
+  .extend({some: {key: 'value'}})
+  .extend(JSON.parse(process.env.MY_APP_CONF), '$MY_APP_CONF');
+```
+
+### Config.loadDefaults(legacy)
+
+Applies the options provided to the instance constructor on `Config.loadFiles(options)` and run strictness validation. If `legacy` is true then it also extends the configuration object with `$NODE_CONFIG_JSON` and `--NODE_CONFIG_JSON`, if available.
+
+```js
+const config = require('config')
+  .loadDefaults()
+  .parseFile(`${process.env.HOME}/.config/services.json`);
+console.log(config.get('services.db.host'));  // localhost
+```
+
+### Config.collectConfigFiles(options)
+
+Used internally by `Config.loadFiles(options)`.
+
+This method is the heart of the library which holds the heuristics for collecting configuration files given a set of options. It returns an array containing matching configuration files according to their resolution order.
+
+Accepts an `options` object with the following keys:
+- `configDir` - path of the configuration dir
+- `appInstance` - appInstance used to match files
+- `environment` - environment used to match files, defaults to "development"
+- `hostname` - hostname used to match files, defaults to `os.hostname()`
+
+See `Config.loadFiles(options)` for an example.
+
+### Config.subModule(moduleName)
+
+Sub-modules is a mechanism to create new configuration instances which are derived from their initiating module instance. The `moduleName` is also the path in which our sub-module is located. If the path already exists it will be used, otherwise we create the path set an new object at the end of it.
+
+Sub-modules shares reference between their `config` and their main-modules `config` properties.
+
+```js
+const config = require('config');
+const subModule = config.subModule('TestModule');
+console.log(config.get('TestModule') === subModule.config);  // identical
+```
+
+Notice that `moduleName` can contain dot notations to describe a deeper path.
+
+```js
+const config = require('config');
+const subModule = config.subModule('TestModule.Suite1');
+console.log(config.get('TestModule.Suite1') === subModule.config);  // identical
+```
+
+
+Sub-modules also share `sources` with their main-modules. Any mutation executed from a sub-module will register the `module` property on the source item containing the module's name, and the `data` propery will emulate the sub-module's path.
+
+```js
+const config = require('config').loadDefaults();
+const subModule = config.subModule('TestModule').extend({defaultKey: 'defaultValue'});
+console.log(config.sources === subModule.sources);  // identical
+console.log(config.sources);
+```
+
+Would output:
+
+```json5
+[
+  {source: '/path/to/config/default.js', data: {/* ... */}},
+  //  ...
+  {module: 'TestModule',
+   source: 'config.extend()', 
+   data: {TestModule: {defaultKey: 'defaultValue'}}},
+]
+```
+
+## Parser
+
+### Parser.parse(filename)
+
+Used internally by the mutation method `Config.parseFile(filename)`.
+
+- Extracts the extension from `filename`
+- Calls the matching parser according to the extension
+- Runs the result through our middleware and reduce the results
+- Returns the result
+
+### Parser.readFile(filename)
+
+Reads a file and returns its content if all validators successfully passed, otherwise it returns `null`.
+
+Used internally by parsers to read a file and pass it to the parsing library.
+
+```js
+lib.iniParser = function(filename) {
+  const content = this.readFile(filename);
+  return content ? require('ini').parse(content) : null;
+};
+```
+
+### Parser.validators
+
+An array of validators that are executed as part of `Parser.readFile(filename)`.
+
+Defaults to:
+````js
+validators = [
+  lib.validators.gitCrypt(!utils.getOption('CONFIG_SKIP_GITCRYPT')),
+]
+````
+
+You can override the array to replace or clear the active validators.
+
+```js
+const config = require('config');
+config.parser.validators = [];
+```
+
+### Parser.middleware
+
+An array of middleware that are executed as part of `Parser.parse(filename)`.
+
+Defaults to:
+````js
+middleware = [
+  lib.middleware.configTemplate(lib.middleware.configTemplate.defaultHandlers),
+]
+````
+
+**Important!** The `configTemplate` middleware is only a POC at this point and should not be counted on. It is used here only as an example, but structure and functionality (or existence) may change.
+
+You can override the array to replace or clear the active middleware.
+
+```js
+const config = require('config');
+config.parser.middleware = config.parser.middleware.concat([
+  content => content.__esModule && content.default ? content.default : content,
+]);
+```
+
+### Parser.definition
+
+An array of parser definitions that are used with both `Config.collectConfigFiles(options)` and `Parser.parse(filename)`.
+
+It is recommended not to handle this property directly. Instead you can use `Parser.set(ext, parser)` and `Parser.unset(ext)` to add, remove and override parser, and `Parser.resolution` to set the resolution order in a simple manner.
+
+Defaults to:
+
+```js
+definition = [
+  {ext: 'js', parser: lib.jsParser},
+  {ext: 'ts', parser: lib.jsParser},
+  {ext: 'json', parser: lib.jsonParser},
+  {ext: 'json5', parser: lib.jsonParser},
+  {ext: 'hjson', parser: lib.hjsonParser},
+  {ext: 'toml', parser: lib.tomlParser},
+  {ext: 'coffee', parser: lib.jsParser},
+  {ext: 'iced', parser: lib.jsParser},
+  {ext: 'yaml', parser: lib.yamlParser},
+  {ext: 'yml', parser: lib.yamlParser},
+  {ext: 'cson', parser: lib.csonParser},
+  {ext: 'properties', parser: lib.propertiesParser},
+  {ext: 'xml', parser: lib.xmlParser},
+  {ext: 'ini', parser: lib.iniParser},
+  {ext: 'd', parser: lib.dirParser},
+]
+```
+
+### Parser.resolution
+
+A dynamic property that returns an array of `parser.definition` extensions. It's the same as executing `parser.definition.map(def => def.ext)`. What's special about this propery is its setter which allows for a simple way to filter out and reorder `parser.definition`.
+
+```js
+const config = require('config');
+config.parser.resolution = ['js', 'json', 'json5', 'yaml', 'd'];
+```
+
+This removes parser who are not included in the array and set this order for the existing parsers. Note that setting an array with an undefined (unknown) extension would result in an exception.
+
+### Parser.set(extension, parser)
+
+Adds, or overrides in case it exists, a parser to `Parser.definition`.
+
+```js
+const config = require('config');
+const hoconParser = require('hoconparser');
+config.parser.set('hocon', function(filename) {
+  const content = this.readFile(filename);
+  return content ? hoconParser(content) : content;
+});
+// autoload will not support hocon files
+```
+
+### Parser.unset(extension)
+
+Removes a parser from `Parser.definition` by extension.
+
+```js
+const config = require('config');
+// remove support for yaml and yml files
+config.parser.unset('yaml').unset('yml');
+```
+
+### Parser.reset()
+
+Clears all default 
+
+```js
+const config = require('config');
+// remove support for yaml and yml files
+config.parser.unset('yaml').unset('yml');
+```
+
+### Parser.lib
+
+A frozen object containing all the default parsers, validators and middleware.
+
+```js
+const config = require('config');
+config.parser.set('rss', config.parser.lib.xmlParser);  // equals to
+config.parser.set('rss', function(filename) {
+  return this.lib.xmlParser(filename);
+});
+```
