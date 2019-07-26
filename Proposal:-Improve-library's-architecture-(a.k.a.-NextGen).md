@@ -504,7 +504,7 @@ const config = require('config');
 config.parser.resolution = ['js', 'json', 'json5', 'yaml', 'd'];
 ```
 
-This removes parser who are not included in the array and set this order for the existing parsers. Note that setting an array with an undefined (unknown) extension would result in an exception.
+This removes parsers who are not included in the array and set this order for the existing parsers. Note that setting an array with an undefined (unknown) extension would result in an exception.
 
 ### Parser.set(extension, parser)
 
@@ -517,7 +517,7 @@ config.parser.set('hocon', function(filename) {
   const content = this.readFile(filename);
   return content ? hoconParser(content) : content;
 });
-// autoload will not support hocon files
+// autoload will now support hocon files
 ```
 
 ### Parser.unset(extension)
