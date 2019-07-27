@@ -1,3 +1,25 @@
+# Motivation
+
+About half of today's open issues are related to **immutability** inconsistencies and **sub-modules** support. while many closed issues are related to unintuitive methods of initializing the library and means of adding support for this and that, which can come down to more **control over the library's internal mechanisms**.
+
+While looking for possible solutions I came to realize that the main issue with sub-modules is our lack of support for multiple instances, and the main issue with that is our reliance on environment variables for initialize the config instance.
+
+The second major issue is that we initialize the main instance ourselves when loaded, which prevents  us from introducing new features to manipulate the library's options before initialization.
+
+These problems can only be solved by **changing the initialization logic** of the library, which wouldn't have been much of a problem if we weren't expected to return an instance already initialized and containing the resulted configuration files on top of the instance's root... (backwards computability) Which beings us back to the immutability issues which are complex due to the same logical issues.
+
+If we change the `Config` instance API and remove direct access to the configuration object we can enforce mutability and delay files loading until the first access to the configuration object, instead of the config instance as we do today.
+
+It all comes down to that:
+- Allow the creation of multiple instances
+- Remove reliance on environmental variables
+- Better enforce immutability
+- Lazy-load configuration
+
+Along with changes to the parser to support validators and middleware we can cover most of today's open issues in one fine swipe, which will require a major version with many breaking changes for the advance users.
+
+I think it's worth it :)
+
 # Breaking changes
 
 - Removed `config.util` methods
@@ -5,7 +27,7 @@
 - Removed `custom-environment-variables.*` support
 - Changed location of `asyncConfig` and `deferConfig`
 - `asyncConfig` now uses `config.whenReady` to resolve
-- `get()` and `has()` are available only on the config instance
+- `get()` and `has()` are available only on the config instance - removes all reserved words
 - Changed `Parser` API to a programmatic solution, as opposed to an external file
 - `getArgv()` slightly differs from its predecessor - in case of multiple matching arguments it returns the last (previous logic was to return the first occurrence)
 - Removed `raw()` as it is now obsolete (complex objects are not extended by default)
@@ -651,3 +673,29 @@ ssl:
 runtime: FILE::ENV::CUSTOM_RUNTIME_JSON_PATH
 secretKey: ENV::SPECIAL_SECRET_KEY|secret
 ```
+
+# Related issues
+
+Solved or no longer relevant due to new architecture:
+- [#549](https://github.com/lorenwest/node-config/issues/549)
+- [#546](https://github.com/lorenwest/node-config/issues/546)
+- [#543](https://github.com/lorenwest/node-config/issues/543)
+- [#517](https://github.com/lorenwest/node-config/issues/517)
+- [#514](https://github.com/lorenwest/node-config/issues/514)
+- [#478](https://github.com/lorenwest/node-config/issues/478)
+- [#472](https://github.com/lorenwest/node-config/issues/472)
+- [#471](https://github.com/lorenwest/node-config/issues/471)
+- [#424](https://github.com/lorenwest/node-config/issues/424)
+- [#412](https://github.com/lorenwest/node-config/issues/412)
+- [#338](https://github.com/lorenwest/node-config/issues/338)
+- [#329](https://github.com/lorenwest/node-config/issues/329)
+- [#226](https://github.com/lorenwest/node-config/issues/226)
+- [#225](https://github.com/lorenwest/node-config/issues/225)
+
+We can provide a processor solution:
+- [#539](https://github.com/lorenwest/node-config/issues/539)
+- [#536](https://github.com/lorenwest/node-config/issues/536)
+- [#521](https://github.com/lorenwest/node-config/issues/521)
+- [#400](https://github.com/lorenwest/node-config/issues/400)
+- [#372](https://github.com/lorenwest/node-config/issues/372)
+- [#324](https://github.com/lorenwest/node-config/issues/324)
