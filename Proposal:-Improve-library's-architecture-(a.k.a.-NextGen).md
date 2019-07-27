@@ -69,6 +69,8 @@ config.whenReady.then(() => require('./main'));
 
 ### `get()` and `has()` are available only on the config instance
 
+The main reason for this is to remove reserved words completely. I don't think the library should reserve any keys.
+
 Previous version:
 ```js
 const config = require('config');
