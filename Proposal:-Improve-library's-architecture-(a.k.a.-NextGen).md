@@ -8,6 +8,7 @@
 - `get()` and `has()` are available only on the config instance
 - Changed `Parser` API to a programmatic solution, as opposed to an external file
 - `getArgv()` slightly differs from its predecessor - in case of multiple matching arguments it returns the last (previous logic was to return the first occurrence)
+- Removed `raw()` as it is now obsolete (complex objects are not extended by default)
 
 ### Removed `config.util` methods
 
@@ -31,6 +32,8 @@ Support was removed in an effort to dispose of inconsistent heuristics.
 
 The new architecture adds middleware support to the parser which can be used to apply templating. A template engine can be used to apply the same logic in a consistent manner, unlike `custom-environment-variables.*`, and replace it with a cross-extension ability to set values from environment variables and much more.
 
+See `Parser.lib.middleware.configTemplate()` for examples.
+
 ### Changed location of `asyncConfig` and `deferConfig`
 
 Previously these methods were in separate files outside of the `/lib` directory to allow easy access from configuration files __without__ trigger the initialization of the `config` instance. With the new architecture this isn't necessary anymore and we can simply export these methods as part of out instance.
@@ -45,6 +48,8 @@ New version:
 ```js
 const { asyncConfig, deferConfig } = require('config');
 ```
+
+I added shim files for now with a deprecation warning.
 
 ### `asyncConfig` now uses `config.whenReady` to resolve
 
@@ -414,7 +419,7 @@ I took some opinionated decisions that we can open a discussion about.
 
 I removed the `register` methods for TypeScript and CoffeeScript. I don't think that's an action we should take, interfering with the registration options of a transpiler. Users of TypeScript and CoffeeScript should be familiar with these concepts. We basically treat these extensions as regular JavaScript files, and we expect the users to register these before they call the `node-config`.
 
-I removed our support for multiple packages at the same parser. Since it's now very easy to override parsers I think we should only offer the most common and late anyone who wants another package simply switch the parser.
+I removed our support for multiple packages at the same parser function. Since it's now very easy to override parsers I think we should only offer the most common and let anyone who wants another package simply switch the parser.
 
 I added a POC of a template engine as a default middleware (also a way to show off middleware). I'd like to discuss the idea further since this is only a POC version.
 
@@ -438,6 +443,29 @@ lib.iniParser = function(filename) {
   const content = this.readFile(filename);
   return content ? require('ini').parse(content) : null;
 };
+```
+
+### Parser.readDir(dirname)
+
+Returns an array containing the content of the `dirname` directory.
+
+```js
+lib.dirParser = function(dirname) {
+  return this.readDir(dirname).map(filename => {
+    filename = Path.join(dirname, filename);
+    return [filename, this.parse(filename)];
+  });
+};
+```
+
+### Parser.collectFiles(configDir, allowedFiles)
+
+Used internally by `Config.collectConfigFiles`.
+
+```js
+// returns an array of matching filenames within __dirname
+// keeps files order even when multiple directories are given
+config.parser.collectFiles(`${__dirname}/http:${__dirname}/www`, ['index.html', 'index.htm', 'index.php', 'index.js']);
 ```
 
 ### Parser.validators
@@ -503,8 +531,8 @@ definition = [
   {ext: 'cson', parser: lib.csonParser},
   {ext: 'properties', parser: lib.propertiesParser},
   {ext: 'xml', parser: lib.xmlParser},
-  {ext: 'ini', parser: lib.iniParser},
-  {ext: 'd', parser: lib.dirParser},
+  {ext: 'ini', parser: lib.iniParser},  // this is new!
+  {ext: 'd', parser: lib.dirParser},  // this is new!
 ]
 ```
 
